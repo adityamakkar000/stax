@@ -132,8 +132,8 @@ def get_steps_fn(
     reduce_fn: Callable[[int | Array, Batch], int | Array] = lambda s, b: s + 1,
     val_steps: int = 1,
     devices: Optional[np.ndarray] = None,
-    train_jit_kwargs:dict[str, Any]={},
-    val_jit_kwargs:dict[str, Any] = {}
+    train_jit_kwargs: dict[str, Any] = {},
+    val_jit_kwargs: dict[str, Any] = {},
 ) -> Tuple[TrainFn, ValFn, Shardings]:
     """
     Creates JIT-compiled training and validation functions

@@ -63,7 +63,7 @@ __all__ = [
     "get_sharding",
     "ShardingConfig",
     "Shardings",
-    "MeshConfig"
+    "MeshConfig",
     # model_module
     "HFModelBase",
     "modelBase",

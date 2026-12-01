@@ -15,9 +15,7 @@ class modelBase(abc.ABC):
     """
 
     @abc.abstractmethod
-    def init_state(
-        self, rng: Array, tx: GradientTransformation | None, *, sharding: Shardings | None = None
-    ) -> PyTree:
+    def init_state(self, rng: Array, tx: GradientTransformation | None, *, sharding: Shardings | None = None) -> PyTree:
         """
         Initialize model weights and optimizer state.
         Args:
