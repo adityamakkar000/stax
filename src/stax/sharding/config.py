@@ -56,6 +56,11 @@ class ModelSharding(NamedTuple):
         return P(*partition)
 
 
+class DataSharding(NamedTuple):
+    dp: int = 0
+    cp: int = 0
+
+
 @dataclass
 class MeshConfig:
     dp: int = 1
@@ -82,19 +87,16 @@ class ShardingConfig:
 
     # TODO: fix this
     # params_offload: bool = False
+
     opt_state_offload: bool = False
-    # dp options
-    data_shard_dim: int = 0
-    # fsdp options
     min_bytes_for_fsdp: int = int(1e7)  # 1e7/(1024*1024) = 10MB
-    # cp options
-    cp_shard_dim: int = 0
+
     # model parallelism options
-    # NOTE: also applied to opt_state_shape, where paths look like "[0].mu['layer']['kernel']",
-    # so match on suffix/substring rather than exact paths to keep opt state aligned with params.
+    # NOTE: also applied to opt_state_shape e.g paths are "[0].mu['layer']['kernel']",
     weight_shard_fn: Callable[[str, Array], ModelSharding] = lambda _path, param: (
         ModelSharding(0, None) if param.ndim >= 2 else ModelSharding()
     )
+    data_shard: DataSharding = DataSharding()
 
 
 @dataclass
