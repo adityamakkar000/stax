@@ -80,13 +80,14 @@ def get_sharding(mesh: Mesh, config: ShardingConfig) -> Shardings:
             if is_key(x):
                 return jax.device_put(x, replicate_sharding)
 
-            assert max(config.data_shard) < x.ndim, f"{config.data_shard} out of bounds for batch shape {x.shape}"
+            assert config.data_shard.dp < x.ndim, f"{config.data_shard} out of bounds for batch shape {x.shape}"
             data_tuple = [None for _ in range(x.ndim)]
             if config.data_shard.cp == config.data_shard.dp:
                 data_tuple[config.data_shard.dp] = AXIS_NAMES.data_mesh()
             else:
                 data_tuple[config.data_shard.dp] = AXIS_NAMES.data_parallel_mesh()
-                data_tuple[config.data_shard.cp] = AXIS_NAMES.context_parallel_mesh()
+                if config.data_shard.cp < x.ndim:
+                    data_tuple[config.data_shard.cp] = AXIS_NAMES.context_parallel_mesh()
 
             target_data_sharding = NamedSharding(mesh, P(*data_tuple))
             global_sharding = [None] * config.data_shard.dp + [AXIS_NAMES.full_mesh()]
