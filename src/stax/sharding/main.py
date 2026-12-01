@@ -80,25 +80,23 @@ def get_sharding(mesh: Mesh, config: ShardingConfig) -> Shardings:
             if is_key(x):
                 return jax.device_put(x, replicate_sharding)
 
+            assert max(config.data_shard) < x.ndim, f"{config.data_shard} out of bounds for batch shape {x.shape}"
             data_tuple = [None for _ in range(x.ndim)]
-            if x.ndim == 1:
-                data_tuple[0] = AXIS_NAMES.data_parallel_mesh()
+            if config.data_shard.cp == config.data_shard.dp:
+                data_tuple[config.data_shard.dp] = AXIS_NAMES.data_mesh()
             else:
-                if config.cp_shard_dim == config.data_shard_dim:
-                    data_tuple[config.data_shard_dim] = AXIS_NAMES.data_mesh()
-                else:
-                    data_tuple[config.data_shard_dim] = AXIS_NAMES.data_parallel_mesh()
-                    data_tuple[config.cp_shard_dim] = AXIS_NAMES.context_parallel_mesh()
+                data_tuple[config.data_shard.dp] = AXIS_NAMES.data_parallel_mesh()
+                data_tuple[config.data_shard.cp] = AXIS_NAMES.context_parallel_mesh()
 
             target_data_sharding = NamedSharding(mesh, P(*data_tuple))
-            global_sharding = [None] * config.data_shard_dim + [AXIS_NAMES.full_mesh()]
+            global_sharding = [None] * config.data_shard.dp + [AXIS_NAMES.full_mesh()]
             global_data_sharding = NamedSharding(mesh, P(*global_sharding))
 
             num_hosts = mesh.devices.size // jax.local_device_count()
             global_x_shape = (
-                *x.shape[: config.data_shard_dim],
-                x.shape[config.data_shard_dim] * num_hosts,
-                *x.shape[config.data_shard_dim + 1 :],
+                *x.shape[: config.data_shard.dp],
+                x.shape[config.data_shard.dp] * num_hosts,
+                *x.shape[config.data_shard.dp + 1 :],
             )
 
             global_x = jax.make_array_from_process_local_data(global_data_sharding, x, global_x_shape)
