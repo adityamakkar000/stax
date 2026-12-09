@@ -56,9 +56,25 @@ class ModelSharding(NamedTuple):
         return P(*partition)
 
 
-class DataSharding(NamedTuple):
-    dp: int = 0
-    cp: int = 0
+@dataclass(frozen=True)
+class DataSharding:
+    dp: int | None = 0
+    cp: int | None = None
+
+    @property
+    def pspec(self) -> P:
+        dims = [d for d in (self.dp, self.cp) if d is not None]
+        if not dims:
+            return P()
+        partition: list[tuple[str, ...] | None] = [None] * (max(dims) + 1)
+        if self.dp is not None and self.dp == self.cp:
+            partition[self.dp] = AXIS_NAMES.data_mesh()
+            return P(*partition)
+        if self.dp is not None:
+            partition[self.dp] = AXIS_NAMES.data_parallel_mesh()
+        if self.cp is not None:
+            partition[self.cp] = AXIS_NAMES.context_parallel_mesh()
+        return P(*partition)
 
 
 @dataclass
@@ -83,8 +99,6 @@ class ShardingConfig:
     params_shape: PyTree[jax.ShapeDtypeStruct]
     opt_state_shape: PyTree[jax.ShapeDtypeStruct]
 
-    mesh_config: MeshConfig
-
     # TODO: fix this
     # params_offload: bool = False
 
@@ -96,7 +110,6 @@ class ShardingConfig:
     weight_shard_fn: Callable[[str, Array], ModelSharding] = lambda _path, param: (
         ModelSharding(0, None) if param.ndim >= 2 else ModelSharding()
     )
-    data_shard: DataSharding = DataSharding()
 
 
 @dataclass
@@ -104,5 +117,11 @@ class Shardings:
     param_sharding: PyTree[NamedSharding]
     opt_state_sharding: PyTree[NamedSharding]
     metrics_sharding: NamedSharding
-    shard_data: Callable[[PyTree], PyTree]
     mesh: jax.sharding.Mesh
+    opt_state_offload: bool = False
+
+
+@dataclass
+class DataShardings:
+    sharding: PyTree[NamedSharding]
+    shard_data: Callable[[PyTree], PyTree]

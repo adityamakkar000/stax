@@ -5,8 +5,7 @@ from jax.sharding import PartitionSpec as P
 from jaxtyping import Array, PyTree
 
 from stax.logger import staxLogger as logger
-from stax.sharding.config import AXIS_NAMES, MeshConfig, ShardingConfig, Shardings
-from stax.utils import is_key
+from stax.sharding.config import AXIS_NAMES, DataSharding, DataShardings, MeshConfig, ShardingConfig, Shardings
 
 
 def resolve_axis_sizes(axis_sizes: tuple[int, ...], n_devices: int) -> tuple[int, ...]:
@@ -23,7 +22,7 @@ def resolve_axis_sizes(axis_sizes: tuple[int, ...], n_devices: int) -> tuple[int
     return tuple(axis_sizes_list)
 
 
-def setup_mesh(mesh_config: MeshConfig, devices: np.ndarray | None = None):
+def setup_mesh(mesh_config: MeshConfig, devices: np.ndarray | None = None) -> Mesh:
     if not jax.distributed.is_initialized():
         raise ValueError("jax distributed has not been initialized")
 
@@ -75,38 +74,30 @@ def get_sharding(mesh: Mesh, config: ShardingConfig) -> Shardings:
     opt_state_sharding = jax.tree.map_with_path(shard_param, config.opt_state_shape)
     metrics_sharding = replicate_sharding
 
-    def shard_data(batch: PyTree) -> PyTree:
-        def put_batch_fn(x: Array):
-            if is_key(x):
-                return jax.device_put(x, replicate_sharding)
-
-            assert config.data_shard.dp < x.ndim, f"{config.data_shard} out of bounds for batch shape {x.shape}"
-            data_tuple = [None for _ in range(x.ndim)]
-            if config.data_shard.cp == config.data_shard.dp:
-                data_tuple[config.data_shard.dp] = AXIS_NAMES.data_mesh()
-            else:
-                data_tuple[config.data_shard.dp] = AXIS_NAMES.data_parallel_mesh()
-                if config.data_shard.cp < x.ndim:
-                    data_tuple[config.data_shard.cp] = AXIS_NAMES.context_parallel_mesh()
-
-            target_data_sharding = NamedSharding(mesh, P(*data_tuple))
-            global_sharding = [None] * config.data_shard.dp + [AXIS_NAMES.full_mesh()]
-            global_data_sharding = NamedSharding(mesh, P(*global_sharding))
-
-            num_hosts = mesh.devices.size // jax.local_device_count()
-            global_x_shape = (
-                *x.shape[: config.data_shard.dp],
-                x.shape[config.data_shard.dp] * num_hosts,
-                *x.shape[config.data_shard.dp + 1 :],
-            )
-
-            global_x = jax.make_array_from_process_local_data(global_data_sharding, x, global_x_shape)
-            target_x = jax.device_put(global_x, target_data_sharding)
-            return target_x
-
-        return jax.tree.map(put_batch_fn, batch)
-
     if config.opt_state_offload:
         opt_state_sharding = jax.tree.map(lambda x: x.with_memory_kind("pinned_host"), opt_state_sharding)
 
-    return Shardings(param_sharding, opt_state_sharding, metrics_sharding, shard_data, mesh)
+    return Shardings(param_sharding, opt_state_sharding, metrics_sharding, mesh, config.opt_state_offload)
+
+
+def get_data_sharding(mesh: Mesh, data_sharding: PyTree[DataSharding]) -> DataShardings:
+    num_hosts = mesh.devices.size // jax.local_device_count()
+    sharding = jax.tree.map(lambda spec: NamedSharding(mesh, spec.pspec), data_sharding)
+
+    def put(spec: DataSharding, target: NamedSharding, x: Array | None) -> Array | None:
+        if x is None:
+            return None
+        if spec.dp is None:
+            return jax.make_array_from_process_local_data(target, x, x.shape)
+        if spec.dp >= x.ndim:
+            raise ValueError(f"{spec} out of bounds for batch shape {x.shape}")
+
+        local_sharding = NamedSharding(mesh, P(*[None] * spec.dp, AXIS_NAMES.full_mesh()))
+        global_shape = (*x.shape[: spec.dp], x.shape[spec.dp] * num_hosts, *x.shape[spec.dp + 1 :])
+        global_x = jax.make_array_from_process_local_data(local_sharding, x, global_shape)
+        return jax.device_put(global_x, target)
+
+    def shard_data(batch: PyTree) -> PyTree:
+        return jax.tree.map(put, data_sharding, sharding, batch)
+
+    return DataShardings(sharding, shard_data)

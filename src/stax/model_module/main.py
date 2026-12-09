@@ -1,7 +1,9 @@
 import abc
-from typing import Optional
+from functools import partial
 
 import jax
+from jax.sharding import NamedSharding
+from jax.sharding import PartitionSpec as P
 from jaxtyping import Array, PyTree
 from optax import GradientTransformation
 
@@ -15,31 +17,19 @@ class modelBase(abc.ABC):
     """
 
     @abc.abstractmethod
-    def init_state(self, rng: Array, tx: GradientTransformation | None, *, sharding: Shardings | None = None) -> PyTree:
-        """
-        Initialize model weights and optimizer state.
-        Args:
-            rng (Array): JAX random key for initialization.
-            tx (GradientTransformation | None): Optax gradient transformation (optimizer).
-            sharding (Shardings | None): Shardings from `get_sharding` / `get_steps_fn`. If not provided then abstract evaluation of model state.
-        Returns:
-            PyTree: Initialized model weights and optimizer state if tx is provided, otherwise just model weights.
-        """
-
+    def _init_model(self, rng: Array, tx: GradientTransformation | None) -> PyTree:
         raise NotImplementedError("This function hasn't been implemented yet")
 
-    @abc.abstractmethod
-    def load_from_ckpt(self, path: str, step_number: Optional[int] = None, use_best=False) -> PyTree:
-        """
-        Load model weights from a checkpoint.
-        Args:
-            checkpointer (Checkpointer): The Checkpointer instance to load from.
-            state (PyTree): The model state structure to match the checkpoint data.
-            use_best (bool): Whether to use the best checkpoint or not.
-        Returns:
-            PyTree: The loaded model weights.
-        """
-        raise NotImplementedError("This function hasn't been implemented yet")
+    def init_state(self, rng: Array, sharding: Shardings, tx: GradientTransformation | None = None) -> PyTree:
+        out_shardings = {"params": sharding.param_sharding, "opt_state": sharding.opt_state_sharding if tx else None}
+        return jax.jit(
+            partial(self._init_model, tx=tx),
+            in_shardings=NamedSharding(sharding.mesh, P()),
+            out_shardings=out_shardings,
+        )(rng)
+
+    def init_abstract_state(self, rng: Array, tx: GradientTransformation | None = None) -> PyTree:
+        return jax.eval_shape(partial(self._init_model, tx=tx), rng)
 
     def count_params(self, params: PyTree) -> int:
         """

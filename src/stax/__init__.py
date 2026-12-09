@@ -1,9 +1,11 @@
 from stax.checkpointer import Checkpointer, OldCheckpointer
 from stax.fn import (
+    PredictFn,
     SingleStepFn,
     StepFn,
     TrainFn,
     ValFn,
+    get_predict_fn,
     get_steps_fn,
 )
 from stax.logger import staxLogger
@@ -12,7 +14,16 @@ from stax.model_module import (
     modelBase,
 )
 from stax.multihost_utils import process_allgather_over_mesh, sync_over_mesh
-from stax.sharding import MeshConfig, ShardingConfig, Shardings, get_sharding, setup_mesh
+from stax.sharding import (
+    DataSharding,
+    DataShardings,
+    MeshConfig,
+    ShardingConfig,
+    Shardings,
+    get_data_sharding,
+    get_sharding,
+    setup_mesh,
+)
 from stax.utils import (
     Tracker,
     estimate_compile_stats,
@@ -40,7 +51,9 @@ __all__ = [
     "SingleStepFn",
     "TrainFn",
     "ValFn",
+    "PredictFn",
     "get_steps_fn",
+    "get_predict_fn",
     # utils
     "reshape_key_into_array",
     "Tracker",
@@ -61,6 +74,9 @@ __all__ = [
     # sharding
     "setup_mesh",
     "get_sharding",
+    "get_data_sharding",
+    "DataSharding",
+    "DataShardings",
     "ShardingConfig",
     "Shardings",
     "MeshConfig",
