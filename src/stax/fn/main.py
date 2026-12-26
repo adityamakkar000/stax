@@ -37,6 +37,7 @@ def train_step(
     reduce_fn: Callable[[int | Array, Batch], int | Array] = lambda s, b: s + 1,
     has_aux: bool = True,
     offload_opt_state: Optional[PyTree[NamedSharding]] = None,
+    epilogue: Callable[[Metrics], Metrics] | None = None,
 ) -> Dict[str, Any]:
     """
     Performs a training step, including gradient calculation and parameter updates.
@@ -77,6 +78,8 @@ def train_step(
     rolling_denom = jnp.maximum(rolling_denom, 1)
     grads = jax.tree.map(lambda x: x / rolling_denom, grads)
     metrics = jax.tree.map(lambda x: x.sum(axis=0) / rolling_denom, metrics)
+    if epilogue is not None:
+        metrics = epilogue(metrics)
 
     if offload_opt_state is not None:
         opt_state = jax.tree.map(
@@ -98,6 +101,7 @@ def val_step(
     val_steps: int = 1,
     reduce_fn: Callable[[int | Array, Batch], int | Array] = lambda s, b: s + 1,
     has_aux: bool = True,
+    epilogue: Callable[[Metrics], Metrics] | None = None,
 ) -> Metrics:
     """
     Performs a validation step over multiple micro-batches.
@@ -129,6 +133,8 @@ def val_step(
     )
     rolling_denom = jnp.maximum(rolling_denom, 1)
     metrics = jax.tree.map(lambda x: x.sum(axis=0) / rolling_denom, metrics)
+    if epilogue is not None:
+        metrics = epilogue(metrics)
 
     return metrics
 
@@ -145,6 +151,7 @@ def get_steps_fn(
     val_steps: int = 1,
     train_jit_kwargs: dict[str, Any] = {},
     val_jit_kwargs: dict[str, Any] = {},
+    epilogue: Callable[[Metrics], Metrics] | None = None,
 ) -> Tuple[TrainFn, ValFn]:
     """
     Creates JIT-compiled training and validation functions
@@ -196,6 +203,7 @@ def get_steps_fn(
                 reduce_fn=reduce_fn,
                 has_aux=has_aux,
                 offload_opt_state=offload_opt_state_sharding,
+                epilogue=epilogue,
             )
             return out
 
@@ -215,6 +223,7 @@ def get_steps_fn(
                 val_steps=val_steps,
                 reduce_fn=reduce_fn,
                 has_aux=has_aux,
+                epilogue=epilogue,
             )
             return val_metrics
 
