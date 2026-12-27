@@ -22,8 +22,17 @@ class modelBase(abc.ABC):
 
     def init_state(self, rng: Array, sharding: Shardings, tx: GradientTransformation | None = None) -> PyTree:
         out_shardings = {"params": sharding.param_sharding, "opt_state": sharding.opt_state_sharding if tx else None}
+
+        def init_fn(rng: Array) -> PyTree:
+            state = self._init_model(rng, tx=tx)
+            if tx is not None:
+                # NOTE: we must keep the opt state on the device once so that we avoid host comms which crash single-slice runs
+                device_sharding = jax.tree.map(lambda s: s.with_memory_kind("device"), sharding.opt_state_sharding)
+                state["opt_state"] = jax.lax.with_sharding_constraint(state["opt_state"], device_sharding)
+            return state
+
         return jax.jit(
-            partial(self._init_model, tx=tx),
+            init_fn,
             in_shardings=NamedSharding(sharding.mesh, P()),
             out_shardings=out_shardings,
         )(rng)
