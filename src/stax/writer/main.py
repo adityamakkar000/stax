@@ -130,10 +130,10 @@ class BaseMetricWriter(abc.ABC):
 
     @property
     def id(self) -> str:
-        """Get logger ID. Returns None on non-primary hosts.
+        """Get logger ID, broadcast from the primary host to all hosts.
 
         Returns:
-            Logger/run ID or None if not on primary host.
+            Logger/run ID as a string.
         """
         _id = broadcast_over_mesh(self._id(), is_source=self.is_primary_host, mesh=self.mesh).item()
         return str(_id)
@@ -179,10 +179,10 @@ class BaseMetricWriter(abc.ABC):
 
     @abc.abstractmethod
     def _id(self) -> int:
-        """Return logger ID. Called only on primary host.
+        """Return logger ID. Called on every host, but only the primary host's value is used.
 
         Returns:
-            Logger/run ID or None.
+            Logger/run ID, or -1 if there is none.
         """
         raise NotImplementedError
 
@@ -191,6 +191,12 @@ class TextWriter(BaseMetricWriter):
     """Simple text-based logger that only prints to console."""
 
     def __init__(self, *init_args, **init_kwargs):
+        """Initialize the text writer.
+
+        Args:
+            *init_args: Positional arguments passed to `BaseMetricWriter`.
+            **init_kwargs: Keyword arguments passed to `BaseMetricWriter`.
+        """
         super().__init__(*init_args, **init_kwargs)
 
     def _setup_writer(self): ...
@@ -218,13 +224,14 @@ class WandBWriter(BaseMetricWriter):
         """Initialize WandB writer.
 
         Args:
-            name: Name of the WandB run.
+            name: Name for a new run.
             entity: WandB entity name.
             project: WandB project name.
-            config: Configuration dictionary for new run.
+            config: Configuration dictionary for a new run. Required if run_id is not provided.
             run_id: ID of existing run to resume.
             notes: Notes for a new run.
             tags: Tags for a new run.
+            **init_kwargs: Keyword arguments passed to `BaseMetricWriter`.
         """
         self.entity = entity
         self.project = project

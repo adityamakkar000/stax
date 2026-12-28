@@ -25,7 +25,7 @@ class Tracker:
 
         Args:
             timer: Whether to track execution time. Defaults to False.
-            trace: Path to save JAX profiler trace. If None, tracing is disabled. Defaults to None.
+            trace: Path to save JAX profiler trace, recorded on rank 0 only. If None, tracing is disabled. Defaults to None.
 
         """
         self.timer = timer
@@ -86,13 +86,13 @@ def convert_to_scalar(x: Any) -> Any:
 
 
 def estimate_compile_stats(compiled_fn: Compiled) -> dict[str, float]:
-    """Estimate memory and FLOPs statistics for a JAX function.
+    """Estimate memory and FLOPs statistics for a compiled JAX function.
 
     Args:
         compiled_fn: The JAX-compiled function to analyze.
 
     Returns:
-        A dictionary containing estimated stats like memory usage (GB) and FLOPs (GB).
+        A dictionary containing estimated memory usage (GB) and FLOPs (in units of 1024**3).
 
     """
     memory_compiled_stats = compiled_fn.memory_analysis()
@@ -120,19 +120,29 @@ def estimate_compile_stats(compiled_fn: Compiled) -> dict[str, float]:
 
 
 def is_key(x: jax.Array) -> bool:
-    """Check whether x is a PRNG key based on its shape.
+    """Check whether x is a raw PRNG key based on its shape and dtype.
 
     Args:
         x: The JAX array to check.
 
     Returns:
-        True if x is a JAX random key else None
+        True if x is a uint32 array of shape (2,), False otherwise.
 
     """
     return isinstance(x, jax.Array) and x.ndim == 1 and x.dtype == jnp.uint32 and x.shape[0] == 2
 
 
 def reshape_batch_key(key: Array, n_keys: int, dim: int = 1) -> Array:
+    """Splits each key in a batch of PRNG keys into multiple keys.
+
+    Args:
+        key: Batch of random keys with shape (batch, 2).
+        n_keys: The number of keys to split each key into.
+        dim: The position of the new `n_keys` dim in the output. Defaults to 1.
+
+    Returns:
+        An array of keys with shape (batch, n_keys, 2) for the default `dim`.
+    """
     # no carry needed
     def split_single_key(_carry: None, key: PRNGKeyArray) -> tuple[None, PRNGKeyArray]:
         return None, reshape_key_into_array(key, n_keys)
@@ -168,10 +178,13 @@ def get_perf_func(trace_path, func: JitWrapped, *args, **kwargs) -> dict[str, Py
     """Profiles the performance of a JAX function, logging memory usage and execution time.
 
     Args:
-        trace_path: Path to save JAX profiler trace.
-        func: The JAX function to profile.
-        args: Positional arguments to pass to the function.
-        kwargs: Keyword arguments to pass to the function.
+        trace_path: Path to save JAX profiler trace, recorded on rank 0 only. If None, tracing is disabled.
+        func: The jitted JAX function to profile.
+        *args: Positional arguments to pass to the function.
+        **kwargs: Keyword arguments to pass to the function.
+
+    Returns:
+        The output of the function.
 
     """
     compiled_fn = func.lower(*args, **kwargs).compile()
@@ -212,7 +225,11 @@ def get_perf_func(trace_path, func: JitWrapped, *args, **kwargs) -> dict[str, Py
 
 @lru_cache
 def get_rank() -> int:
-    """Returns the current host index based on RANK environment variable."""
+    """Returns the index of the current JAX process.
+
+    Raises:
+        RuntimeError: If JAX distributed is not initialized.
+    """
     if not jax.distributed.is_initialized():
         raise RuntimeError("JAX distributed environment is not initialized. Call init_distributed_jax() first.")
     return jax.process_index()
@@ -240,7 +257,16 @@ def init_distributed_jax():
 
 
 def metrics_all_reduce(metrics: PyTree, mesh: jax.sharding.Mesh | None = None) -> PyTree:
-    """All reduces metrics across hosts by averaging."""
+    """All reduces metrics across hosts by averaging.
+
+    Args:
+        metrics: Pytree of metric values.
+        mesh: Mesh with axes ('processes', 'local_devices') covering the participating processes.
+            If None, all processes are used.
+
+    Returns:
+        A pytree matching metrics where the leaves are Python scalars.
+    """
     gathered_vals = jax.tree.map(
         lambda x: process_allgather_over_mesh(jnp.array(x), tiled=True, mesh=mesh).mean(), metrics
     )
@@ -249,10 +275,10 @@ def metrics_all_reduce(metrics: PyTree, mesh: jax.sharding.Mesh | None = None) -
 
 def get_memory() -> tuple[float, float]:
     """
-    Get the max and min memory usage across all devices in GB.
+    Get the min and max peak memory usage across this host's local devices in GB.
 
     Returns:
-        A tuple of the minimum and maximum memory usage across all devices in GB.
+        A tuple of the minimum and maximum peak memory usage in GB.
     """
     mem = [device.memory_stats() for device in jax.local_devices()]
     max_memory = max([stat["peak_bytes_in_use"] / (1024**3) for stat in mem])

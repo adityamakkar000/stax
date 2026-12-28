@@ -22,10 +22,12 @@ CONCURRENT_CHUNK_LIMIT = 8
 
 
 def parent_dir(filename):
+    """Return everything before the last '/' in filename."""
     return filename.rsplit("/", 1)[0]
 
 
 def name(filename):
+    """Return everything after the last '/' in filename."""
     return filename.rsplit("/", 1)[1]
 
 
@@ -72,6 +74,12 @@ class Checkpoint:
             raise ValueError(name)
 
     def save(self, filename=None, keys=None):
+        """Write the stored values to a chunked checkpoint directory.
+
+        Args:
+            filename: Directory to write to. Defaults to the one given at construction.
+            keys: Names of the values to save. Defaults to all of them.
+        """
         assert self._filename or filename
         filename = filename or self._filename
         logger.info(f"[checkpointer] Writing chunked checkpoint to directory: {filename}")
@@ -167,6 +175,14 @@ class Checkpoint:
             os.remove(tmp_local)
 
     def load_as_dict(self, filename=None):
+        """Read a chunked checkpoint directory.
+
+        Args:
+            filename: Directory to read from. Defaults to the one given at construction.
+
+        Returns:
+            A dictionary of the saved values, plus the save time under '_timestamp'.
+        """
         assert self._filename or filename
         filename = filename or self._filename
         logger.info(f"[checkpointer] Reading chunked checkpoint from directory: {filename}")
@@ -223,6 +239,18 @@ class OldCheckpointer:
         train_mesh: jax.sharding.Mesh | None = None,
         keep_every: int | None = None,
     ):
+        """Initialize the checkpointer.
+
+        Args:
+            output_dir: Google Cloud Storage path (must start with 'gs').
+            max_to_keep: Number of most recent checkpoints to retain. If 0 or less, all are kept.
+            train_mesh: Mesh with axes ('processes', 'local_devices') used to gather and synchronize
+                across processes. If None, all processes are used.
+            keep_every: Additionally preserve every checkpoint whose step is a multiple of this value.
+
+        Raises:
+            AssertionError: If output_dir does not start with 'gs'.
+        """
         if not output_dir.startswith("gs"):
             raise AssertionError("output_dir must be a valid GCS path starting with gs")
 
@@ -241,11 +269,21 @@ class OldCheckpointer:
             self.directory.mkdir(parents=True, exist_ok=True)
 
     def block_until_ready(self):
+        """Block until the pending checkpoint write, if any, has completed."""
         if self.checkpoint_thread is not None:
             self.checkpoint_thread.join()
             self.checkpoint_thread = None
 
     def save(self, step: int, checkpoint_data: dict, metadata: dict | None = None):
+        """Save a checkpoint from rank 0 in a background thread.
+
+        Waits for any previous write first. A step that is already committed is not overwritten.
+
+        Args:
+            step: Training step number.
+            checkpoint_data: Model state or other data to checkpoint. Arrays are gathered to host memory.
+            metadata: Metadata to save alongside the data. Defaults to an empty dict.
+        """
         def _maybe_gather(x):
             if isinstance(x, jax.Array):
                 if x.is_fully_addressable:
@@ -284,6 +322,14 @@ class OldCheckpointer:
         sync_over_mesh("checkpoint_save_sync", self.train_mesh)
 
     def restore(self, *, step: int | None = None):
+        """Restore a checkpoint.
+
+        Args:
+            step: Step to restore. Defaults to the latest committed step.
+
+        Returns:
+            A tuple of (checkpoint_data, metadata), or None if step is None and no checkpoint exists.
+        """
         if step is None:
             step = self.latest_step
             if step is None:
@@ -319,9 +365,18 @@ class OldCheckpointer:
 
     @staticmethod
     def is_committed(d: epath.Path) -> bool:
+        """Check whether a checkpoint was written completely.
+
+        Args:
+            d: The checkpoint directory.
+
+        Returns:
+            True if the directory contains the commit file.
+        """
         return (d / COMMIT_FILE).exists()
 
     def get_dirs(self) -> list[epath.Path] | None:
+        """Return all checkpoint directories sorted by step, or None if output_dir doesn't exist."""
         if not self.directory.exists():
             return None
         dirs = [f for f in self.directory.iterdir() if f.is_dir() and f.name.isdigit()]
@@ -329,10 +384,12 @@ class OldCheckpointer:
         return dirs
 
     def committed_dirs(self) -> list[epath.Path]:
+        """Return the completely written checkpoint directories sorted by step."""
         return [d for d in self.get_dirs() or [] if self.is_committed(d)]
 
     @property
     def latest_step(self) -> int | None:
+        """Step of the latest committed checkpoint, or None if there is none."""
         ds = self.committed_dirs()
         if not ds:
             return None

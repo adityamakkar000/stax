@@ -14,16 +14,26 @@ from stax.utils import get_rank
 
 
 def to_abstract(x: Any) -> jax.ShapeDtypeStruct | int | float:
+    """Convert a value to its abstract shape/dtype representation.
+
+    Args:
+        x (Any): Array, scalar or jax.ShapeDtypeStruct. The latter is returned as is.
+
+    Returns:
+        jax.ShapeDtypeStruct | int | float: The abstract value.
+    """
     if isinstance(x, jax.ShapeDtypeStruct):
         return x
     return ocp.utils.to_shape_dtype_struct(x)
 
 
 def init_dist_ids():
+    """Make Orbax identify processes by their distributed process id."""
     ocp_multihost.use_experimental_distributed_process_id = lambda: True  # type: ignore
 
 
 def allow_single_active_process():
+    """Patch Orbax so that a single process can checkpoint within a multi-process JAX runtime."""
     class ActiveProcessCount:
         process_count = staticmethod(lambda: 1)
 
@@ -35,6 +45,14 @@ def allow_single_active_process():
 
 
 def make_item_handlers(mp_options: ocp.options.MultiprocessingOptions) -> dict[str, ocp.CheckpointHandler]:
+    """Create the Orbax handlers for the checkpoint items.
+
+    Args:
+        mp_options (ocp.options.MultiprocessingOptions): Multiprocessing options passed to each handler.
+
+    Returns:
+        dict[str, ocp.CheckpointHandler]: Handlers for the "state" and "metadata" items.
+    """
     return {
         "state": ocp.StandardCheckpointHandler(multiprocessing_options=mp_options),
         "metadata": ocp.JsonCheckpointHandler(multiprocessing_options=mp_options),
@@ -78,10 +96,12 @@ class Checkpointer:
                 if best_key is provided, ensure that the metrics dict passed in as metadata contains this key.
             best_mode (str, optional): 'min' or 'max' to indicate whether lower or higher values of best_key are better. Defaults to 'min'.
             active_processes (set[int], optional): Set of process indices that are allowed to perform checkpointing. If None, all processes are used. Defaults to None.
+            train_mesh (jax.sharding.Mesh, optional): Mesh over the active processes, used to synchronize them. Required if active_processes is provided. Defaults to None.
             keep_every (int, optional): Additionally preserve every checkpoint whose step is a multiple of this value. Defaults to None.
 
         Raises:
-            AssertionError: If the provided output_dir is not a valid GCS path.
+            AssertionError: If the provided output_dir is not a valid GCS path, best_mode is invalid,
+                or active_processes is provided without train_mesh.
 
         """
         if not output_dir.startswith("gs"):
@@ -162,7 +182,7 @@ class Checkpointer:
         Args:
             step (int): Training step number.
             save_tree (PyTree): Model state or other data to checkpoint.
-            metadata (PyTree): Metadata to be saved. NOTE: "metrics" field is REQUIRED in metadata if utilizing best checkpointing.
+            metadata (dict[str, Any]): JSON-serializable metadata to be saved. NOTE: "metrics" field is REQUIRED in metadata if utilizing best checkpointing.
                 metadata["metrics"] (PyTree): Scalar evaluation metrics used to determine if this is the best checkpoint.
 
         """
@@ -211,7 +231,7 @@ class Checkpointer:
                 - "metadata": Restored metadata.
 
         Raises:
-            ValueError: If no latest or best checkpoint is found.
+            ValueError: If no checkpoint is found, or use_best is True but no best_key was provided.
 
         """
         if use_best and (self.best_key is None or self.best_checkpoint_manager is None):
@@ -251,18 +271,22 @@ class Checkpointer:
 
     @property
     def found_checkpoint(self) -> bool:
+        """Whether a regular checkpoint exists."""
         return self.latest_step is not None
 
     @property
     def latest_step(self) -> Optional[int]:
+        """Step of the latest regular checkpoint, or None if there is none."""
         return self.checkpoint_manager.latest_step()
 
     @property
     def best_found_checkpoint(self) -> bool:
+        """Whether a best checkpoint exists."""
         return self.best_step is not None
 
     @property
     def best_step(self) -> Optional[int]:
+        """Step of the best checkpoint, or None if there is none or no best_key was provided."""
         if self.best_key and self.best_checkpoint_manager is not None:
             return self.best_checkpoint_manager.best_step()
         return None

@@ -16,12 +16,32 @@ and some are inference workers. So we want the option to only sync workers on th
 
 
 def sync_over_mesh(name: str, mesh: jax.sharding.Mesh | None = None):
+    """Block until all processes in the mesh reach this point.
+
+    Args:
+        name: Name of the sync point. Must match across processes.
+        mesh: Mesh with axes ('processes', 'local_devices') covering the participating processes.
+            If None, all processes are used.
+
+    Raises:
+        AssertionError: If the processes are syncing on different names.
+    """
     h = np.uint32(zlib.crc32(name.encode()))
     assert_equal(h, mesh, f"sync_global_devices name mismatch ('{name}')")
 
 
 def assert_equal(in_tree, mesh, fail_message: str = ""):
-    """verifies that all the hosts have the same tree of values."""
+    """Verifies that all the hosts have the same tree of values.
+
+    Args:
+        in_tree: Pytree of values to compare across hosts.
+        mesh: Mesh with axes ('processes', 'local_devices') covering the participating processes.
+            If None, all processes are used.
+        fail_message: Prefix for the error message on mismatch.
+
+    Raises:
+        AssertionError: If the values differ between hosts.
+    """
 
     def concat_in_tree(x):
         if isinstance(x, array.ArrayImpl) and not x.is_fully_addressable:
@@ -40,6 +60,19 @@ def assert_equal(in_tree, mesh, fail_message: str = ""):
 
 
 def process_allgather_over_mesh(in_tree: Any, tiled, mesh: jax.sharding.Mesh | None = None) -> Any:
+    """Gather data from all processes in the mesh onto every process.
+
+    Args:
+        in_tree: Pytree of arrays or scalars to gather.
+        tiled: If True, concatenate the per-process values along the leading dim; if False, stack
+            them along a new one. Must be True for arrays that are not fully addressable, which
+            are gathered to their full global value.
+        mesh: Mesh with axes ('processes', 'local_devices') covering the participating processes.
+            If None, all processes are used.
+
+    Returns:
+        A pytree matching in_tree where the leaves are the gathered numpy arrays.
+    """
     def _pjit(inp):
         return _handle_array_process_allgather(inp, tiled, mesh)
 
@@ -98,10 +131,12 @@ def broadcast_over_mesh(in_tree: Any, is_source: bool | None = None, mesh: jax.s
       is_source: optional bool denoting whether the caller is the source. Only
         'source host' will contribute the data for the broadcast. If None, then
         host 0 is used.
+      mesh: optional mesh with axes ('processes', 'local_devices') covering the
+        participating hosts. If None, all hosts are used.
 
     Returns:
       A pytree matching in_tree where the leaves now all contain the data from the
-      first host.
+      source host.
     """
     if jax.process_count() == 1:
         return jax.tree.map(np.asarray, in_tree)

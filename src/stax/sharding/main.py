@@ -9,6 +9,18 @@ from stax.sharding.config import AXIS_NAMES, DataSharding, DataShardings, MeshCo
 
 
 def resolve_axis_sizes(axis_sizes: tuple[int, ...], n_devices: int) -> tuple[int, ...]:
+    """Fill in the axis size given as -1, if any, so that the axes cover all devices.
+
+    Args:
+        axis_sizes: Size of each mesh axis. At most one may be -1, meaning it is inferred.
+        n_devices: Total number of devices.
+
+    Returns:
+        The resolved axis sizes, whose product is `n_devices`.
+
+    Raises:
+        ValueError: If more than one size is negative or the sizes don't fit `n_devices`.
+    """
     axis_sizes_list = list(axis_sizes)
     less_than_zero = [i for i, s in enumerate(axis_sizes) if s < 0]
     if len(less_than_zero) > 1:
@@ -23,6 +35,18 @@ def resolve_axis_sizes(axis_sizes: tuple[int, ...], n_devices: int) -> tuple[int
 
 
 def setup_mesh(mesh_config: MeshConfig, devices: np.ndarray | None = None) -> Mesh:
+    """Create the device mesh and set it as the global JAX mesh.
+
+    Args:
+        mesh_config: Size of each mesh axis.
+        devices: Devices to build the mesh from. If None, all devices are used.
+
+    Returns:
+        The created mesh.
+
+    Raises:
+        ValueError: If JAX distributed is not initialized or the axis sizes don't fit the devices.
+    """
     if not jax.distributed.is_initialized():
         raise ValueError("jax distributed has not been initialized")
 
@@ -50,7 +74,21 @@ def setup_mesh(mesh_config: MeshConfig, devices: np.ndarray | None = None) -> Me
 
 
 def get_sharding(mesh: Mesh, config: ShardingConfig) -> Shardings:
-    """Adapted from https://github.com/kvfrans/jaxtransformer"""
+    """Create the shardings for the params, optimizer state and metrics.
+
+    Adapted from https://github.com/kvfrans/jaxtransformer
+
+    Args:
+        mesh: The device mesh from `setup_mesh`.
+        config: Shapes of the params and optimizer state, and the options for sharding them.
+            Leaves smaller than `config.min_bytes_for_fsdp` are replicated.
+
+    Returns:
+        The shardings, along with the mesh. Metrics are always replicated.
+
+    Raises:
+        ValueError: If a leaf's shape is incompatible with the sharding chosen for it.
+    """
     assert tuple(mesh.axis_names) == AXIS_NAMES.full_mesh(), f"mesh axes {mesh.axis_names} != {AXIS_NAMES.full_mesh()}"
 
     replicate_sharding = NamedSharding(mesh, P())
@@ -81,6 +119,16 @@ def get_sharding(mesh: Mesh, config: ShardingConfig) -> Shardings:
 
 
 def get_data_sharding(mesh: Mesh, data_sharding: PyTree[DataSharding]) -> DataShardings:
+    """Create the shardings for a batch and a function to shard it.
+
+    Args:
+        mesh: The device mesh from `setup_mesh`.
+        data_sharding: Pytree of DataSharding specs matching the structure of the batch.
+
+    Returns:
+        DataShardings holding the shardings and `shard_data`, which assembles each host's local
+        batch into global sharded arrays.
+    """
     num_hosts = mesh.devices.size // jax.local_device_count()
     sharding = jax.tree.map(lambda spec: NamedSharding(mesh, spec.pspec), data_sharding)
 
